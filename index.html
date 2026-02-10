@@ -1,468 +1,732 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { BookOpen, Play, Clock, CheckCircle2, XCircle, RotateCcw, Trophy, ArrowRight, Activity, Zap } from 'lucide-react';
+<div id="binarySaltsApp" style="font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; line-height:1.35; color:#0f172a;">
+  <div style="max-width: 1020px; margin: 18px auto; padding: 16px;">
 
-// --- BASE DE DATOS DE SALES (Excluyendo las del PDF) ---
-// Generamos sales binarias comunes (Metales/No Metales + F, Cl, Br, I, S, Se, Te)
-const SALT_DATABASE = [
-  { formula: "NaCl", names: ["Cloruro de sodio"] },
-  { formula: "KBr", names: ["Bromuro de potasio"] },
-  { formula: "CaF₂", names: ["Difluoruro de calcio", "Fluoruro de calcio"] },
-  { formula: "MgS", names: ["Sulfuro de magnesio"] },
-  { formula: "AlCl₃", names: ["Tricloruro de aluminio", "Cloruro de aluminio"] },
-  { formula: "FeBr₃", names: ["Tribromuro de hierro", "Bromuro de hierro(III)"] },
-  { formula: "SnS₂", names: ["Disulfuro de estaño", "Sulfuro de estaño(IV)"] },
-  { formula: "PbCl₂", names: ["Dicloruro de plomo", "Cloruro de plomo(II)"] },
-  { formula: "CoF₃", names: ["Trifluoruro de cobalto", "Fluoruro de cobalto(III)"] },
-  { formula: "Ag₂S", names: ["Sulfuro de plata"] },
-  { formula: "HgCl₂", names: ["Dicloruro de mercurio", "Cloruro de mercurio(II)"] },
-  { formula: "NiSe", names: ["Seleniuro de níquel(II)", "Monoseleniuro de níquel"] },
-  { formula: "ZnTe", names: ["Telururo de cinc"] },
-  { formula: "CuCl₂", names: ["Dicloruro de cobre", "Cloruro de cobre(II)"] },
-  { formula: "BaF₂", names: ["Difluoruro de bario"] },
-  { formula: "Li₂Se", names: ["Seleniuro de litio"] },
-  { formula: "CrI₃", names: ["Triyoduro de cromo", "Yoduro de cromo(III)"] },
-  { formula: "MnS", names: ["Sulfuro de manganeso(II)", "Monosulfuro de manganeso"] },
-  { formula: "AuCl₃", names: ["Tricloruro de oro", "Cloruro de oro(III)"] },
-  { formula: "SrBr₂", names: ["Dibromuro de estroncio"] }
-];
-
-// Función para obtener subconjunto aleatorio
-const getRandomSubset = (arr, n) => {
-  const shuffled = [...arr].sort(() => 0.5 - Math.random());
-  return shuffled.slice(0, n);
-};
-
-export default function BinarySaltsApp() {
-  const [screen, setScreen] = useState('welcome'); // welcome, theory, game, results
-  const [userName, setUserName] = useState('');
-  const [currentRound, setCurrentRound] = useState(0);
-  const [score, setScore] = useState(0);
-  const [timeLeft, setTimeLeft] = useState(60);
-  const [gameActive, setGameActive] = useState(false);
-  
-  // Estado del juego de unir
-  const [leftItems, setLeftItems] = useState([]); // Fórmulas o Nombres
-  const [rightItems, setRightItems] = useState([]); // Nombres o Fórmulas
-  const [selectedLeft, setSelectedLeft] = useState(null);
-  const [connections, setConnections] = useState([]); // { leftId, rightId, color }
-  const [completedPairs, setCompletedPairs] = useState([]); // IDs ya resueltos
-  
-  // Referencias para dibujar líneas (SVG)
-  const leftRefs = useRef({});
-  const rightRefs = useRef({});
-  const containerRef = useRef(null);
-
-  // Colores para las conexiones
-  const COLORS = ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'];
-
-  // Inicializar ronda
-  const startRound = () => {
-    // Seleccionar 5 sales al azar
-    const selection = getRandomSubset(SALT_DATABASE, 5);
-    
-    // Preparar ítems izquierda (Nombres) y derecha (Fórmulas)
-    // Para hacerlo más dinámico, a veces izquierda es fórmula y derecha nombre, o mixto.
-    // Simplificaremos: Izquierda = Nombre (uno de los posibles), Derecha = Fórmula
-    
-    const left = selection.map((item, idx) => ({
-      id: `L-${idx}`,
-      text: item.names[0], // Usamos el primer nombre (generalmente sistemático o stock común)
-      matchId: item.formula,
-      originalIdx: idx
-    }));
-
-    const right = selection.map((item, idx) => ({
-      id: `R-${idx}`,
-      text: item.formula,
-      matchId: item.formula,
-      originalIdx: idx
-    }));
-
-    // Desordenar derecha
-    setLeftItems(left);
-    setRightItems(right.sort(() => 0.5 - Math.random()));
-    
-    setConnections([]);
-    setCompletedPairs([]);
-    setSelectedLeft(null);
-  };
-
-  const startGame = () => {
-    setScore(0);
-    setCurrentRound(1);
-    setTimeLeft(120); // 2 minutos para jugar tantas rondas como pueda o finalizar
-    setGameActive(true);
-    startRound();
-    setScreen('game');
-  };
-
-  // Timer
-  useEffect(() => {
-    let interval;
-    if (gameActive && timeLeft > 0) {
-      interval = setInterval(() => {
-        setTimeLeft((prev) => prev - 1);
-      }, 1000);
-    } else if (timeLeft === 0 && gameActive) {
-      setGameActive(false);
-      setScreen('results');
-    }
-    return () => clearInterval(interval);
-  }, [gameActive, timeLeft]);
-
-  // Manejar selección
-  const handleLeftClick = (item) => {
-    if (completedPairs.includes(item.id)) return;
-    setSelectedLeft(item);
-  };
-
-  const handleRightClick = (item) => {
-    if (completedPairs.includes(item.id)) return;
-    if (!selectedLeft) return;
-
-    // Verificar Match
-    const isMatch = selectedLeft.matchId === item.matchId;
-
-    if (isMatch) {
-      // Correcto
-      const newConnection = {
-        leftId: selectedLeft.id,
-        rightId: item.id,
-        color: COLORS[connections.length % COLORS.length]
-      };
-      setConnections([...connections, newConnection]);
-      setCompletedPairs([...completedPairs, selectedLeft.id, item.id]);
-      setScore(s => s + 10);
-      setSelectedLeft(null);
-
-      // Verificar si ronda terminada
-      if (completedPairs.length + 2 >= leftItems.length * 2) {
-        setTimeout(() => {
-           startRound();
-           setCurrentRound(r => r + 1);
-        }, 1000);
-      }
-    } else {
-      // Incorrecto
-      setSelectedLeft(null);
-      // Feedback visual simple (vibración o algo podría ir aquí, por ahora solo reset)
-      setScore(s => Math.max(0, s - 2)); // Penalización pequeña
-    }
-  };
-
-  // Renderizado de líneas SVG
-  const renderConnections = () => {
-    if (!containerRef.current) return null;
-
-    return (
-      <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
-        {/* Línea temporal mientras seleccionas */}
-        {selectedLeft && (
-            // Nota: Esto requeriría trackear mouse position, lo omitimos para simplicidad y usamos solo click-click
-            null
-        )}
-        
-        {/* Conexiones establecidas */}
-        {connections.map((conn, i) => {
-          const lNode = leftRefs.current[conn.leftId];
-          const rNode = rightRefs.current[conn.rightId];
-          if (!lNode || !rNode) return null;
-
-          // Calcular coordenadas relativas al contenedor
-          const containerRect = containerRef.current.getBoundingClientRect();
-          const lRect = lNode.getBoundingClientRect();
-          const rRect = rNode.getBoundingClientRect();
-
-          const x1 = lRect.right - containerRect.left;
-          const y1 = lRect.top + lRect.height / 2 - containerRect.top;
-          const x2 = rRect.left - containerRect.left;
-          const y2 = rRect.top + rRect.height / 2 - containerRect.top;
-
-          return (
-            <g key={i}>
-                <path
-                d={`M ${x1} ${y1} C ${x1 + 50} ${y1}, ${x2 - 50} ${y2}, ${x2} ${y2}`}
-                stroke={conn.color}
-                strokeWidth="4"
-                fill="none"
-                strokeLinecap="round"
-                className="animate-draw"
-                />
-                <circle cx={x1} cy={y1} r="4" fill={conn.color} />
-                <circle cx={x2} cy={y2} r="4" fill={conn.color} />
-            </g>
-          );
-        })}
-      </svg>
-    );
-  };
-
-  // Necesitamos forzar re-render cuando cambia el tamaño o conexiones para que el SVG se actualice
-  const [dummy, setDummy] = useState(0);
-  useEffect(() => {
-      window.addEventListener('resize', () => setDummy(d => d+1));
-      return () => window.removeEventListener('resize', () => setDummy(d => d+1));
-  }, []);
-
-
-  // --- PANTALLAS ---
-
-  if (screen === 'welcome') {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-emerald-50 to-teal-100 flex items-center justify-center p-4 font-sans">
-        <div className="bg-white rounded-2xl shadow-xl p-8 max-w-md w-full text-center border-t-4 border-teal-500">
-          <div className="flex justify-center mb-6">
-            <div className="bg-teal-100 p-4 rounded-full">
-              <Zap size={48} className="text-teal-600" />
-            </div>
-          </div>
-          <h1 className="text-3xl font-bold text-slate-800 mb-2">Formulación: Sales Binarias</h1>
-          <h2 className="text-lg text-slate-600 mb-6">4º ESO - Química Interactiva</h2>
-          
-          <div className="space-y-4">
-            <div className="text-left">
-              <label className="block text-sm font-medium text-slate-700 mb-1">Nombre del alumno:</label>
-              <input 
-                type="text" 
-                value={userName}
-                onChange={(e) => setUserName(e.target.value)}
-                placeholder="Tu nombre aquí..."
-                className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none"
-              />
-            </div>
-            <button 
-              onClick={() => userName.trim() ? setScreen('theory') : alert('Introduce tu nombre')}
-              className={`w-full py-3 rounded-lg font-bold text-white shadow-md transition-all ${
-                userName.trim() ? 'bg-teal-600 hover:bg-teal-700 hover:-translate-y-1' : 'bg-slate-300'
-              }`}
-            >
-              Comenzar
-            </button>
-          </div>
+    <!-- CABECERA -->
+    <div style="background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 55%, #eef2ff 100%); border: 1px solid #bae6fd; border-radius: 16px; padding: 18px; box-shadow: 0 8px 22px rgba(2,6,23,0.08);">
+      <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+        <div style="width:54px; height:54px; border-radius: 14px; background: #6366f1; display:flex; align-items:center; justify-content:center; color:white; font-weight:900; font-size: 22px; box-shadow: 0 10px 18px rgba(99,102,241,0.30);">🧪</div>
+        <div style="flex:1; min-width: 220px;">
+          <div style="font-size: 22px; font-weight: 900; letter-spacing: 0.2px;">Formulación de sales binarias · 4º ESO</div>
+          <div style="opacity:0.9; margin-top: 4px;">Entrena a pasar de <b>nombre ⇄ fórmula</b> con compuestos aleatorios. Al final: aciertos y tiempo.</div>
+        </div>
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+          <div id="pillMode" style="display:none; padding: 8px 10px; border-radius: 999px; background: rgba(255,255,255,0.75); border: 1px solid rgba(148,163,184,0.5); font-weight: 800;">Modo: <span id="modeLabel">Inicio</span></div>
+          <div id="pillTimer" style="display:none; padding: 8px 10px; border-radius: 999px; background: rgba(255,255,255,0.75); border: 1px solid rgba(148,163,184,0.5); font-weight: 900;">⏱️ <span id="timerText">00:00</span></div>
         </div>
       </div>
-    );
-  }
+    </div>
 
-  if (screen === 'theory') {
-    return (
-      <div className="min-h-screen bg-slate-50 p-4 md:p-8 flex justify-center items-start">
-        <div className="bg-white rounded-xl shadow-lg max-w-3xl w-full overflow-hidden">
-          <div className="bg-teal-700 p-6 text-white flex items-center gap-3">
-            <BookOpen size={28} />
-            <h2 className="text-2xl font-bold">Teoría: Sales Binarias</h2>
+    <!-- INICIO -->
+    <div id="screenStart" style="margin-top: 14px;">
+      <div style="display:grid; grid-template-columns: 1.2fr 0.8fr; gap: 14px; align-items: start;">
+
+        <div style="background:#ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 16px; box-shadow: 0 10px 26px rgba(2,6,23,0.06);">
+          <div style="font-weight: 900; font-size: 18px;">Teoría rápida (sales binarias)</div>
+          <div style="margin-top: 10px; padding: 12px; border-radius: 14px; background:#f8fafc; border:1px dashed #cbd5e1;">
+            <div style="font-weight: 900;">Idea clave</div>
+            <div style="margin-top: 6px;">Una <b>sal</b> proviene de una sustancia ácida al sustituir H por otro elemento. Aquí trabajamos <b>sales binarias</b> (dos elementos).</div>
+            <ul style="margin: 8px 0 0 18px; padding:0;">
+              <li>Se escribe primero el <b>elemento menos electronegativo</b> y luego el <b>más electronegativo</b>.</li>
+              <li>Para formular: cruza <b>cargas/valencias</b>, simplifica si se puede y ¡listo!</li>
+              <li>Para nombrar: <b>no metal + “-uro”</b> de + elemento menos electronegativo. Puedes usar:
+                <ul style="margin: 6px 0 0 18px;">
+                  <li><b>Prefijos</b>: di-, tri-, tetra-, penta-, hexa-…</li>
+                  <li><b>Número de oxidación</b>: (II), (III), (IV)…</li>
+                  <li><b>Carga iónica</b>: (2+), (3+)…</li>
+                </ul>
+              </li>
+            </ul>
           </div>
-          
-          <div className="p-8 space-y-6 text-slate-700 leading-relaxed overflow-y-auto max-h-[70vh]">
-            <section>
-              <h3 className="text-teal-700 font-bold text-lg mb-2 flex items-center gap-2"><ArrowRight size={18}/> ¿Qué son?</h3>
-              <p>
-                Son sustancias que provienen de <strong>ácidos</strong> en los cuales se han sustituido los átomos de hidrógeno por átomos de un elemento metálico o no metálico.
-                Nos centraremos en sales que provienen de hidruros de los grupos 16 y 17 (fluoruros, cloruros, sulfuros...).
-              </p>
-            </section>
 
-            <section className="bg-teal-50 p-4 rounded-lg border border-teal-100">
-              <h3 className="text-teal-800 font-bold text-lg mb-2">Reglas de Formulación</h3>
-              <ul className="list-disc pl-5 space-y-2">
-                <li><strong>Orden:</strong> Se escribe primero el elemento <em>menos electronegativo</em> (metal) y luego el <em>más electronegativo</em> (no metal).</li>
-                <li><strong>Ejemplo:</strong> En el Cloruro de hierro, primero va el Hierro (Fe) y luego el Cloro (Cl) $\rightarrow$ $FeCl_n$.</li>
-              </ul>
-            </section>
+          <div style="margin-top: 12px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <label for="studentName" style="font-weight: 800;">Nombre:</label>
+            <input id="studentName" type="text" placeholder="Escribe tu nombre" style="flex:1; min-width:240px; padding: 10px 12px; border-radius: 12px; border:1px solid #cbd5e1; outline:none;" />
+          </div>
 
-            <section>
-              <h3 className="text-teal-700 font-bold text-lg mb-2 flex items-center gap-2"><ArrowRight size={18}/> Nomenclatura (-uro)</h3>
-              <p className="mb-3">
-                Se nombra el no metal terminado en <strong>-uro</strong> seguido del nombre del metal.
-              </p>
-              
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100 border-b border-slate-200">
-                      <th className="p-2">Fórmula</th>
-                      <th className="p-2">Prefijos (Estequiométrica)</th>
-                      <th className="p-2">Num. Oxidación (Stock)</th>
-                      <th className="p-2">Carga Iónica</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr className="border-b border-slate-100">
-                      <td className="p-2 font-mono font-bold">FeCl₂</td>
-                      <td className="p-2">Dicloruro de hierro</td>
-                      <td className="p-2">Cloruro de hierro(II)</td>
-                      <td className="p-2">Cloruro de hierro(2+)</td>
-                    </tr>
-                    <tr className="border-b border-slate-100">
-                      <td className="p-2 font-mono font-bold">CS₂</td>
-                      <td className="p-2">Disulfuro de carbono</td>
-                      <td className="p-2">Sulfuro de carbono(IV)</td>
-                      <td className="p-2">Sulfuro de carbono(4+)</td>
-                    </tr>
-                  </tbody>
-                </table>
+          <div style="margin-top: 12px; display:flex; gap:10px; flex-wrap:wrap;">
+            <div style="flex:1; min-width: 240px; background:#eff6ff; border:1px solid #bfdbfe; border-radius: 14px; padding: 12px;">
+              <div style="font-weight: 900;">Configuración</div>
+              <div style="margin-top: 10px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                <label for="numQuestions" style="font-weight:800;">Preguntas:</label>
+                <select id="numQuestions" style="padding: 10px 12px; border-radius: 12px; border:1px solid #cbd5e1;">
+                  <option value="5">5</option>
+                  <option value="10" selected>10</option>
+                  <option value="15">15</option>
+                  <option value="20">20</option>
+                </select>
               </div>
-            </section>
-
-            <div className="flex justify-end pt-4">
-              <button 
-                onClick={startGame}
-                className="bg-teal-600 hover:bg-teal-700 text-white px-8 py-3 rounded-lg font-bold text-lg shadow-md transition-all flex items-center gap-2"
-              >
-                <Play size={20} /> ¡A Jugar!
-              </button>
+              <div style="margin-top: 10px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                <label for="directionMode" style="font-weight:800;">Dirección:</label>
+                <select id="directionMode" style="padding: 10px 12px; border-radius: 12px; border:1px solid #cbd5e1;">
+                  <option value="mix" selected>Mezcla (nombre ⇄ fórmula)</option>
+                  <option value="n2f">Siempre nombre → fórmula</option>
+                  <option value="f2n">Siempre fórmula → nombre</option>
+                </select>
+              </div>
+            </div>
+            <div style="flex:1; min-width: 240px; background:#fff7ed; border:1px solid #fed7aa; border-radius: 14px; padding: 12px;">
+              <div style="font-weight: 900;">Cómo se responde</div>
+              <div style="margin-top: 6px;">Si te pide <b>fórmula</b>, escribe con símbolos (por ejemplo: <b>FeCl2</b>). Si te pide <b>nombre</b>, vale cualquiera de las 3 variantes (prefijos / oxidación / carga) si está bien.</div>
+              <div style="margin-top: 6px; font-size: 13px; opacity:0.9;">Puedes alternar dirección con la flecha durante la pregunta.</div>
             </div>
           </div>
+
+          <div style="margin-top: 12px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <button id="btnStart" style="cursor:pointer; border:none; padding: 12px 14px; border-radius: 14px; background:#6366f1; color:white; font-weight: 900; box-shadow: 0 12px 18px rgba(99,102,241,0.25);">Empezar</button>
+            <button id="btnHow" style="cursor:pointer; border:1px solid #cbd5e1; padding: 12px 14px; border-radius: 14px; background:white; font-weight: 800;">Ver ejemplo</button>
+            <div id="startMsg" style="font-weight:800; color:#b45309;"></div>
+          </div>
+        </div>
+
+        <div style="background:#ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 16px; box-shadow: 0 10px 26px rgba(2,6,23,0.06);">
+          <div style="font-weight: 900; font-size: 18px;">Marcador</div>
+          <div style="margin-top: 10px; display:grid; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; padding: 10px 12px; border-radius: 14px; background:#f8fafc; border:1px solid #e2e8f0;">
+              <span style="font-weight: 800;">Aciertos</span>
+              <span style="font-weight: 900; font-size: 18px;" id="scorePreview">0</span>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; padding: 10px 12px; border-radius: 14px; background:#f8fafc; border:1px solid #e2e8f0;">
+              <span style="font-weight: 800;">Tiempo</span>
+              <span style="font-weight: 900; font-size: 18px;" id="timePreview">00:00</span>
+            </div>
+            <div style="padding: 12px; border-radius: 14px; background:#f1f5f9; border:1px solid #e2e8f0;">
+              <div style="font-weight: 900;">Tip rápido</div>
+              <div style="margin-top: 6px;">Si el metal tiene varias valencias (Fe, Cu, Sn, Pb...), fíjate en la fórmula para sacar el número de oxidación y poder nombrar bien.</div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- QUIZ -->
+    <div id="screenQuiz" style="display:none; margin-top: 14px;">
+      <div style="background:#ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 16px; box-shadow: 0 10px 26px rgba(2,6,23,0.06);">
+        <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:flex-start;">
+          <div>
+            <div style="font-weight: 900; font-size: 18px;">Pregunta <span id="qIndex">1</span>/<span id="qTotal">10</span></div>
+            <div style="margin-top: 4px; opacity:0.9;">Usa la flecha para alternar <b>nombre ⇄ fórmula</b> en la misma sal.</div>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:flex-end;">
+            <div style="padding: 8px 10px; border-radius: 999px; background:#f1f5f9; border:1px solid #e2e8f0; font-weight: 800;">👤 <span id="playerName">—</span></div>
+            <div style="padding: 8px 10px; border-radius: 999px; background:#ecfeff; border:1px solid #bae6fd; font-weight: 900;">✅ <span id="scoreNow">0</span></div>
+          </div>
+        </div>
+
+        <!-- Flechas / Tarjetas -->
+        <div style="margin-top: 14px; display:grid; grid-template-columns: 1fr 90px 1fr; gap: 10px; align-items: center;">
+          <div id="cardLeft" style="padding: 14px; border-radius: 16px; border:1px solid #e2e8f0; background: linear-gradient(180deg,#ffffff,#f8fafc);">
+            <div style="font-weight:900; opacity:0.85;" id="leftLabel">Nombre</div>
+            <div style="margin-top: 8px; font-size: 22px; font-weight: 1000;" id="leftValue">—</div>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:10px; align-items:center; justify-content:center;">
+            <button id="btnSwap" title="Cambiar dirección" style="cursor:pointer; border:none; width: 72px; height: 72px; border-radius: 18px; background:#6366f1; color:white; font-weight: 1000; font-size: 28px; box-shadow: 0 14px 18px rgba(99,102,241,0.25);">⇄</button>
+            <div style="font-size:12px; font-weight:800; opacity:0.8; text-align:center;">cambiar</div>
+          </div>
+
+          <div id="cardRight" style="padding: 14px; border-radius: 16px; border:1px solid #e2e8f0; background: linear-gradient(180deg,#ffffff,#f8fafc);">
+            <div style="font-weight:900; opacity:0.85;" id="rightLabel">Fórmula</div>
+            <div style="margin-top: 10px;">
+              <input id="answerInput" type="text" placeholder="Escribe aquí" style="width: 100%; padding: 12px 12px; border-radius: 14px; border:1px solid #cbd5e1; outline:none; font-weight: 900; font-size: 18px;" />
+              <div style="margin-top: 8px; font-size: 13px; opacity:0.85;" id="answerHint">Ejemplo: FeCl2</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="feedback" style="margin-top: 12px; padding: 12px; border-radius: 14px; border:1px solid #e2e8f0; background:#f8fafc; display:none;"></div>
+
+        <div style="margin-top: 12px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+          <button id="btnCheck" style="cursor:pointer; border:none; padding: 12px 14px; border-radius: 14px; background:#22c55e; color:white; font-weight: 900; box-shadow: 0 12px 18px rgba(34,197,94,0.25);">Comprobar</button>
+          <button id="btnNext" style="cursor:pointer; border:none; padding: 12px 14px; border-radius: 14px; background:#0ea5e9; color:white; font-weight: 900; box-shadow: 0 12px 18px rgba(14,165,233,0.25); display:none;">Siguiente</button>
+          <button id="btnSkip" style="cursor:pointer; border:1px solid #cbd5e1; padding: 12px 14px; border-radius: 14px; background:white; font-weight: 800;">Pasar (sin puntuar)</button>
+          <button id="btnRestart" style="cursor:pointer; border:1px solid #cbd5e1; padding: 12px 14px; border-radius: 14px; background:white; font-weight: 800;">Reiniciar</button>
         </div>
       </div>
-    );
-  }
+    </div>
 
-  if (screen === 'game') {
-    return (
-      <div className="min-h-screen bg-slate-100 flex flex-col items-center p-4">
-        {/* HUD Header */}
-        <div className="w-full max-w-5xl flex justify-between items-center bg-white p-4 rounded-xl shadow-sm mb-6 border-b-4 border-teal-500">
-          <div className="flex items-center gap-4">
-            <span className="font-bold text-lg text-slate-700">{userName}</span>
-            <div className="bg-teal-100 text-teal-800 px-3 py-1 rounded-full text-sm font-bold">
-              Ronda {currentRound}
-            </div>
-          </div>
-          
-          <div className="flex items-center gap-8">
-            <div className="flex flex-col items-center">
-              <span className="text-xs text-slate-400 font-bold uppercase">Puntos</span>
-              <span className="text-2xl font-black text-teal-600">{score}</span>
-            </div>
-            <div className={`flex flex-col items-center ${timeLeft < 20 ? 'text-red-500 animate-pulse' : 'text-slate-700'}`}>
-              <span className="text-xs opacity-50 font-bold uppercase flex items-center gap-1"><Clock size={10}/> Tiempo</span>
-              <span className="text-2xl font-black font-mono">
-                {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')}
-              </span>
-            </div>
+    <!-- FINAL -->
+    <div id="screenEnd" style="display:none; margin-top: 14px;">
+      <div style="background:#ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 16px; box-shadow: 0 10px 26px rgba(2,6,23,0.06);">
+        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+          <div style="width:54px; height:54px; border-radius: 14px; background: #22c55e; display:flex; align-items:center; justify-content:center; color:white; font-weight:900; font-size: 22px; box-shadow: 0 10px 18px rgba(34,197,94,0.28);">🏁</div>
+          <div>
+            <div style="font-size: 20px; font-weight: 900;">¡Terminado!</div>
+            <div style="opacity:0.9; margin-top: 2px;">Resultados de <span id="endName" style="font-weight:900;">—</span></div>
           </div>
         </div>
 
-        {/* Game Area */}
-        <div className="w-full max-w-5xl flex-grow bg-white rounded-2xl shadow-xl p-8 relative min-h-[500px]" ref={containerRef}>
-          <h3 className="text-center text-slate-500 font-bold mb-8 uppercase tracking-widest text-sm">
-            Selecciona el nombre y luego su fórmula
-          </h3>
-
-          {/* SVG Layer for connections */}
-          {renderConnections()}
-
-          <div className="flex justify-between h-full relative z-10">
-            {/* Left Column (Names) */}
-            <div className="w-5/12 space-y-6 flex flex-col justify-center">
-              {leftItems.map((item) => {
-                const isSelected = selectedLeft?.id === item.id;
-                const isCompleted = completedPairs.includes(item.id);
-                // Find connection color if completed
-                const conn = connections.find(c => c.leftId === item.id);
-                
-                return (
-                  <button
-                    key={item.id}
-                    ref={el => leftRefs.current[item.id] = el}
-                    onClick={() => handleLeftClick(item)}
-                    disabled={isCompleted}
-                    className={`
-                      w-full p-4 rounded-xl text-left transition-all duration-300 border-2 font-medium flex items-center justify-between
-                      ${isCompleted 
-                        ? 'border-transparent bg-slate-100 text-slate-400 scale-95 opacity-80' 
-                        : isSelected 
-                          ? 'border-teal-500 bg-teal-50 text-teal-800 shadow-md scale-105'
-                          : 'border-slate-200 bg-white hover:border-teal-300 hover:shadow-sm text-slate-700'
-                      }
-                    `}
-                    style={isCompleted && conn ? { borderColor: conn.color, color: conn.color, background: 'white' } : {}}
-                  >
-                    <span>{item.text}</span>
-                    {isCompleted ? <CheckCircle2 size={20} /> : <div className={`w-3 h-3 rounded-full ${isSelected ? 'bg-teal-500' : 'bg-slate-300'}`} />}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Right Column (Formulas) */}
-            <div className="w-5/12 space-y-6 flex flex-col justify-center">
-              {rightItems.map((item) => {
-                const isCompleted = completedPairs.includes(item.id);
-                const conn = connections.find(c => c.rightId === item.id);
-
-                return (
-                  <button
-                    key={item.id}
-                    ref={el => rightRefs.current[item.id] = el}
-                    onClick={() => handleRightClick(item)}
-                    disabled={isCompleted}
-                    className={`
-                      w-full p-4 rounded-xl text-center transition-all duration-300 border-2 font-bold font-serif text-xl flex items-center justify-between
-                      ${isCompleted 
-                        ? 'border-transparent bg-slate-100 text-slate-400 scale-95 opacity-80' 
-                        : 'border-slate-200 bg-white hover:border-teal-300 hover:shadow-sm text-slate-800'
-                      }
-                    `}
-                    style={isCompleted && conn ? { borderColor: conn.color, color: conn.color, background: 'white' } : {}}
-                  >
-                     <div className={`w-3 h-3 rounded-full ${isCompleted ? 'opacity-0' : 'bg-slate-300'}`} />
-                     <span>
-                        {item.text.split(/(\d+)/).map((part, i) => 
-                            /^\d+$/.test(part) ? <sub key={i} className="text-sm">{part}</sub> : part
-                        )}
-                     </span>
-                     {isCompleted && <CheckCircle2 size={20} />}
-                  </button>
-                );
-              })}
-            </div>
+        <div style="margin-top: 14px; display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;">
+          <div style="padding: 14px; border-radius: 16px; background:#ecfeff; border:1px solid #bae6fd;">
+            <div style="font-weight: 900;">Aciertos</div>
+            <div style="font-size: 34px; font-weight: 900; margin-top: 6px;"><span id="endScore">0</span>/<span id="endTotal">10</span></div>
+          </div>
+          <div style="padding: 14px; border-radius: 16px; background:#eef2ff; border:1px solid #c7d2fe;">
+            <div style="font-weight: 900;">Tiempo empleado</div>
+            <div style="font-size: 34px; font-weight: 900; margin-top: 6px;" id="endTime">00:00</div>
+          </div>
+          <div style="padding: 14px; border-radius: 16px; background:#fff7ed; border:1px solid #fed7aa;">
+            <div style="font-weight: 900;">Siguiente paso</div>
+            <div style="margin-top: 6px;">Vuelve a jugar: las sales se generan de forma aleatoria y cambian en cada partida.</div>
           </div>
         </div>
+
+        <div style="margin-top: 14px; display:flex; gap:10px; flex-wrap:wrap;">
+          <button id="btnPlayAgain" style="cursor:pointer; border:none; padding: 12px 14px; border-radius: 14px; background:#6366f1; color:white; font-weight: 900; box-shadow: 0 12px 18px rgba(99,102,241,0.25);">Jugar otra vez</button>
+          <button id="btnBackHome" style="cursor:pointer; border:1px solid #cbd5e1; padding: 12px 14px; border-radius: 14px; background:white; font-weight: 800;">Volver al inicio</button>
+        </div>
+
+        <details style="margin-top: 14px;">
+          <summary style="cursor:pointer; font-weight: 900;">Ver sales practicadas</summary>
+          <div id="endList" style="margin-top: 10px; padding: 12px; border-radius: 14px; background:#f8fafc; border:1px solid #e2e8f0;"></div>
+        </details>
       </div>
-    );
+    </div>
+
+    <div style="margin-top: 14px; text-align:center; font-size: 12px; opacity:0.8;">Puedes pegar este bloque en un recurso HTML de tu aula virtual.</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // =========================================
+  // DATOS PARA GENERAR SALES BINARIAS
+  // (aleatorias, no dependen de una lista fija)
+  // =========================================
+
+  // Prefijos multiplicadores (composición)
+  const PREFIX = {
+    1: "mono", 2: "di", 3: "tri", 4: "tetra", 5: "penta", 6: "hexa", 7: "hepta", 8: "octa", 9: "nona", 10: "deca"
+  };
+
+  // Cationes: algunos metales típicos + algunos no metales menos electronegativos (B, C, Si, P...)
+  // name: nombre en español (minúsculas), symbol: símbolo, ox: posibles números de oxidación positivos
+  const CATIONS = [
+    {symbol:"Na", name:"sodio", ox:[1]},
+    {symbol:"K",  name:"potasio", ox:[1]},
+    {symbol:"Li", name:"litio", ox:[1]},
+    {symbol:"Ag", name:"plata", ox:[1]},
+    {symbol:"Mg", name:"magnesio", ox:[2]},
+    {symbol:"Ca", name:"calcio", ox:[2]},
+    {symbol:"Ba", name:"bario", ox:[2]},
+    {symbol:"Zn", name:"zinc", ox:[2]},
+    {symbol:"Al", name:"aluminio", ox:[3]},
+    {symbol:"Fe", name:"hierro", ox:[2,3]},
+    {symbol:"Cu", name:"cobre", ox:[1,2]},
+    {symbol:"Sn", name:"estaño", ox:[2,4]},
+    {symbol:"Pb", name:"plomo", ox:[2,4]},
+    {symbol:"Co", name:"cobalto", ox:[2,3]},
+    {symbol:"Ni", name:"níquel", ox:[2,3]},
+    {symbol:"Cr", name:"cromo", ox:[2,3,6]},
+    {symbol:"Mn", name:"manganeso", ox:[2,4,7]},
+    {symbol:"Hg", name:"mercurio", ox:[1,2]},
+    {symbol:"Pt", name:"platino", ox:[2,4]},
+    {symbol:"Au", name:"oro", ox:[1,3]},
+
+    // no metales / metaloides como elemento menos electronegativo en binarias tipo PBr3, CS2, SiS2
+    {symbol:"B",  name:"boro", ox:[3]},
+    {symbol:"C",  name:"carbono", ox:[2,4]},
+    {symbol:"Si", name:"silicio", ox:[4]},
+    {symbol:"P",  name:"fósforo", ox:[3,5]}
+  ];
+
+  // Aniones típicos de sales binarias (no metal + sufijo -uro)
+  // charge: carga negativa
+  const ANIONS = [
+    {symbol:"F",  name:"fluoruro", charge:1},
+    {symbol:"Cl", name:"cloruro", charge:1},
+    {symbol:"Br", name:"bromuro", charge:1},
+    {symbol:"I",  name:"yoduro", charge:1},
+    {symbol:"S",  name:"sulfuro", charge:2},
+    {symbol:"Se", name:"selenuro", charge:2},
+    {symbol:"Te", name:"telururo", charge:2},
+    {symbol:"N",  name:"nitruro", charge:3},
+    {symbol:"P",  name:"fosfuro", charge:3}
+  ];
+
+  // Romanos (1..8) para (I) (II) ...
+  const ROMAN = {1:"I",2:"II",3:"III",4:"IV",5:"V",6:"VI",7:"VII",8:"VIII"};
+
+  // =========================================
+  // UTILIDADES
+  // =========================================
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+  function pad2(n){ return String(n).padStart(2,'0'); }
+  function formatTime(ms){
+    const totalSec = Math.floor(ms/1000);
+    const m = Math.floor(totalSec/60);
+    const s = totalSec % 60;
+    return `${pad2(m)}:${pad2(s)}`;
   }
 
-  if (screen === 'results') {
-    return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full text-center overflow-hidden animate-fade-in-up">
-          <div className="bg-teal-600 p-8 text-white">
-            <Trophy size={64} className="mx-auto mb-4 text-yellow-300 animate-bounce" />
-            <h2 className="text-3xl font-bold">¡Tiempo Agotado!</h2>
-            <p className="opacity-90 mt-2 text-teal-100">{userName}</p>
-          </div>
-          
-          <div className="p-8 space-y-6">
-            <div className="bg-slate-50 p-6 rounded-xl border border-slate-200">
-              <p className="text-slate-500 text-sm uppercase tracking-wide font-bold mb-1">Puntuación Final</p>
-              <p className="text-5xl font-black text-teal-600">{score}</p>
-              <p className="text-sm text-slate-400 mt-2">Rondas completadas: {currentRound - 1}</p>
-            </div>
+  function gcd(a,b){
+    a = Math.abs(a); b = Math.abs(b);
+    while(b){ const t=a%b; a=b; b=t; }
+    return a || 1;
+  }
 
-            <div className="space-y-2">
-                <p className="text-slate-600">
-                    {score > 100 ? "¡Impresionante! Eres un experto en sales." : "Buen trabajo, sigue practicando para mejorar."}
-                </p>
-            </div>
+  function simplify(a,b){
+    const g = gcd(a,b);
+    return [a/g, b/g];
+  }
 
-            <button 
-              onClick={() => {
-                setScore(0);
-                setCurrentRound(0);
-                setScreen('welcome');
-              }}
-              className="w-full bg-slate-800 text-white py-3 rounded-lg font-bold hover:bg-slate-900 transition-colors flex items-center justify-center gap-2"
-            >
-              <RotateCcw size={20} />
-              Volver a Intentar
-            </button>
-          </div>
+  function shuffle(arr){
+    const a = arr.slice();
+    for(let i=a.length-1;i>0;i--){
+      const j = Math.floor(Math.random()*(i+1));
+      [a[i],a[j]] = [a[j],a[i]];
+    }
+    return a;
+  }
+
+  function normalizeText(s){
+    return String(s||"")
+      .toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+      .replace(/\s+/g,' ')
+      .replace(/[·•]/g,'')
+      .trim();
+  }
+
+  function normalizeFormula(s){
+    // Quita espacios, convierte subíndices unicode a números, mantiene paréntesis si los hubiera
+    const map = {"₀":"0","₁":"1","₂":"2","₃":"3","₄":"4","₅":"5","₆":"6","₇":"7","₈":"8","₉":"9"};
+    return String(s||"")
+      .trim()
+      .replace(/\s+/g,'')
+      .replace(/[₀₁₂₃₄₅₆₇₈₉]/g, ch => map[ch] || ch)
+      .replace(/→/g,'->');
+  }
+
+  function withSubscripts(formula){
+    const subs = {"0":"₀","1":"₁","2":"₂","3":"₃","4":"₄","5":"₅","6":"₆","7":"₇","8":"₈","9":"₉"};
+    return String(formula||"").replace(/[0-9]/g, d => subs[d]);
+  }
+
+  function randomChoice(arr){
+    return arr[Math.floor(Math.random()*arr.length)];
+  }
+
+  // =========================================
+  // GENERADOR DE UNA SAL BINARIA
+  // =========================================
+  function makeSalt(){
+    // Elegimos anión
+    const an = randomChoice(ANIONS);
+
+    // Elegimos catión compatible (evitamos cation=anión mismo símbolo en casos raros)
+    let cat;
+    let tries = 0;
+    do {
+      cat = randomChoice(CATIONS);
+      tries++;
+    } while(tries < 10 && cat.symbol === an.symbol);
+
+    // Elegimos oxidación del catión
+    const ox = randomChoice(cat.ox); // positiva
+    const neg = an.charge; // magnitud
+
+    // Cruzamos cargas: Cat^(ox+) con An^(neg-)
+    // Fórmula: Cat_(neg) An_(ox) y simplificamos
+    let nCat = neg;
+    let nAn = ox;
+    [nCat, nAn] = simplify(nCat, nAn);
+
+    const formula = `${cat.symbol}${nCat>1? nCat:''}${an.symbol}${nAn>1? nAn:''}`;
+
+    // Nombres (3 variantes)
+    // 1) prefijos: (prefijo anión count) + anión + " de " + (prefijo catión count si >1) + catión
+    const prefAn = (nAn>1 ? PREFIX[nAn] : "");
+    const prefCat = (nCat>1 ? PREFIX[nCat] : "");
+    const namePrefixes = `${prefAn ? (prefAn + an.name) : an.name} de ${prefCat ? (prefCat + cat.name) : cat.name}`
+      .replace('mono','');
+
+    // 2) número de oxidación
+    const roman = ROMAN[ox] ? ROMAN[ox] : String(ox);
+    const nameOx = `${an.name} de ${cat.name} (${roman})`;
+
+    // 3) carga iónica
+    const nameCharge = `${an.name} de ${cat.name}(${ox}+)`;
+
+    // Algunos cationes tienen valencia fija: ahí el paréntesis es opcional.
+    const fixed = (cat.ox.length === 1);
+
+    return {
+      cat, an, ox, nCat, nAn,
+      formula,
+      displayFormula: withSubscripts(formula),
+      names: {
+        prefixes: namePrefixes,
+        ox: fixed ? `${an.name} de ${cat.name}` : nameOx,
+        charge: fixed ? `${an.name} de ${cat.name}` : nameCharge
+      }
+    };
+  }
+
+  // =========================================
+  // VALIDADORES
+  // =========================================
+  function checkFormulaAnswer(user, salt){
+    const u = normalizeFormula(user);
+    const correct = normalizeFormula(salt.formula);
+    return u === correct;
+  }
+
+  function expectedNameVariants(salt){
+    // Variantes aceptadas: prefijos / oxidación / carga.
+    // Aceptamos también sin "de" (si lo escriben raro), pero exige anión + catión.
+    const v = [];
+    v.push(salt.names.prefixes);
+    v.push(salt.names.ox);
+    v.push(salt.names.charge);
+
+    // Extra: permitir que pongan oxidación como (II) o (2+) incluso si valencia fija (lo consideramos correcto).
+    v.push(`${salt.an.name} de ${salt.cat.name} (${ROMAN[salt.ox]||salt.ox})`);
+    v.push(`${salt.an.name} de ${salt.cat.name}(${salt.ox}+)`);
+    return Array.from(new Set(v.map(x=>normalizeText(x))));
+  }
+
+  function checkNameAnswer(user, salt){
+    const u = normalizeText(user);
+    if(!u) return false;
+
+    const mustHaveAnion = normalizeText(salt.an.name);
+    const mustHaveCation = normalizeText(salt.cat.name);
+    if(!u.includes(mustHaveAnion) || !u.includes(mustHaveCation)) return false;
+
+    // Si el catión tiene varias valencias, exigimos que indiquen la oxidación/carga O que usen prefijos correctos.
+    const isFixed = (salt.cat.ox.length === 1);
+    if(isFixed){
+      return true; // con anión + catión ya vale
+    }
+
+    // Aceptamos si:
+    // - coincide con alguna variante normalizada
+    // - o incluye (roman) o (n+) correcto
+    // - o usa prefijo multiplicador correcto para el anión (p.ej., di-, tri-, tetra-...) cuando nAn>1
+    const variants = expectedNameVariants(salt);
+    if(variants.includes(u)) return true;
+
+    const roman = normalizeText(`(${ROMAN[salt.ox]||salt.ox})`);
+    const charge = normalizeText(`(${salt.ox}+)`);
+
+    const hasRoman = u.includes(roman);
+    const hasCharge = u.includes(charge);
+
+    // Prefijos esperados
+    const prefExpected = (salt.nAn>1 ? PREFIX[salt.nAn] : "");
+    const hasPref = prefExpected ? u.includes(prefExpected + normalizeText(salt.an.name)) : true;
+
+    return (hasRoman || hasCharge || hasPref);
+  }
+
+  // =========================================
+  // ESTADO
+  // =========================================
+  let state = {
+    name: "",
+    salts: [],
+    idx: 0,
+    score: 0,
+    startedAt: null,
+    timerId: null,
+    answered: [], // {salt, ok, direction}
+    direction: 'n2f' // 'n2f' o 'f2n'
+  };
+
+  function resetState(){
+    if(state.timerId) clearInterval(state.timerId);
+    state = {
+      name: "",
+      salts: [],
+      idx: 0,
+      score: 0,
+      startedAt: null,
+      timerId: null,
+      answered: [],
+      direction: 'n2f'
+    };
+    $('#scorePreview').textContent = '0';
+    $('#timePreview').textContent = '00:00';
+    $('#timerText').textContent = '00:00';
+    $('#scoreNow').textContent = '0';
+  }
+
+  function showScreen(which){
+    $('#screenStart').style.display = (which==='start') ? '' : 'none';
+    $('#screenQuiz').style.display = (which==='quiz') ? '' : 'none';
+    $('#screenEnd').style.display = (which==='end') ? '' : 'none';
+
+    $('#modeLabel').textContent = (which==='quiz') ? 'Quiz' : (which==='end' ? 'Final' : 'Inicio');
+    $('#pillMode').style.display = '';
+    $('#pillTimer').style.display = (which==='quiz' || which==='end') ? '' : 'none';
+  }
+
+  function startTimer(){
+    state.startedAt = Date.now();
+    state.timerId = setInterval(()=>{
+      const ms = Date.now() - state.startedAt;
+      const t = formatTime(ms);
+      $('#timerText').textContent = t;
+      $('#timePreview').textContent = t;
+    }, 250);
+  }
+
+  function generateSalts(n){
+    // Genera n sales, intentando que no se repitan fórmula + oxidación
+    const seen = new Set();
+    const out = [];
+    let guard = 0;
+    while(out.length < n && guard < n*50){
+      const s = makeSalt();
+      const key = `${s.formula}|${s.ox}`;
+      if(!seen.has(key)){
+        seen.add(key);
+        out.push(s);
+      }
+      guard++;
+    }
+    return out;
+  }
+
+  function pickInitialDirection(){
+    const mode = $('#directionMode').value;
+    if(mode === 'n2f') return 'n2f';
+    if(mode === 'f2n') return 'f2n';
+    return (Math.random() < 0.5) ? 'n2f' : 'f2n';
+  }
+
+  function setDirection(dir){
+    state.direction = dir;
+    const salt = state.salts[state.idx];
+    if(!salt) return;
+
+    const leftLabel = $('#leftLabel');
+    const leftValue = $('#leftValue');
+    const rightLabel = $('#rightLabel');
+    const hint = $('#answerHint');
+
+    // Limpiar input
+    $('#answerInput').value = '';
+
+    if(dir === 'n2f'){
+      leftLabel.textContent = 'Nombre';
+      leftValue.textContent = salt.names.ox; // mostramos una variante clara
+      rightLabel.textContent = 'Fórmula';
+      hint.textContent = 'Ejemplo: FeCl2 (sin espacios)';
+      $('#answerInput').placeholder = 'Escribe la fórmula';
+    } else {
+      leftLabel.textContent = 'Fórmula';
+      leftValue.textContent = salt.displayFormula;
+      rightLabel.textContent = 'Nombre';
+      hint.textContent = 'Ejemplo: cloruro de hierro (II) / dicloruro de hierro / cloruro de hierro(2+)';
+      $('#answerInput').placeholder = 'Escribe el nombre';
+    }
+  }
+
+  function renderQuestion(){
+    const salt = state.salts[state.idx];
+    if(!salt) return;
+
+    $('#qIndex').textContent = String(state.idx + 1);
+    $('#qTotal').textContent = String(state.salts.length);
+    $('#playerName').textContent = state.name;
+
+    $('#feedback').style.display = 'none';
+    $('#feedback').innerHTML = '';
+    $('#btnCheck').style.display = '';
+    $('#btnNext').style.display = 'none';
+
+    // Dirección inicial según configuración
+    setDirection(pickInitialDirection());
+
+    setTimeout(()=> $('#answerInput').focus(), 50);
+  }
+
+  function showFeedback(ok, salt){
+    const box = $('#feedback');
+    box.style.display = '';
+    box.style.borderColor = ok ? '#86efac' : '#fecaca';
+    box.style.background = ok ? '#f0fdf4' : '#fff1f2';
+
+    const oneGoodName = salt.names.ox;
+    box.innerHTML = ok
+      ? `<div style="font-weight: 900;">✅ ¡Bien!</div><div style="margin-top:6px;">Correcto.</div>`
+      : `<div style="font-weight: 900;">❌ No es correcto.</div>
+         <div style="margin-top:6px;">Una forma correcta sería:</div>
+         <div style="margin-top:8px; font-weight: 1000;">${salt.displayFormula}  ·  ${oneGoodName}</div>
+         <div style="margin-top:8px; font-size: 13px; opacity:0.85;">También valen: <b>${salt.names.prefixes}</b> · <b>${salt.names.charge}</b></div>`;
+  }
+
+  function endGame(){
+    if(state.timerId) clearInterval(state.timerId);
+
+    const elapsed = Date.now() - state.startedAt;
+    const t = formatTime(elapsed);
+
+    $('#endName').textContent = state.name;
+    $('#endScore').textContent = String(state.score);
+    $('#endTotal').textContent = String(state.salts.length);
+    $('#endTime').textContent = t;
+
+    const list = document.createElement('div');
+    list.style.display = 'grid';
+    list.style.gap = '8px';
+
+    state.answered.forEach((a, idx) => {
+      const salt = a.salt;
+      const item = document.createElement('div');
+      item.style.padding = '10px 12px';
+      item.style.borderRadius = '14px';
+      item.style.border = '1px solid #e2e8f0';
+      item.style.background = '#ffffff';
+      item.innerHTML = `
+        <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center;">
+          <div style="font-weight: 900;">${idx+1}. ${a.ok ? '✅' : '❌'}</div>
+          <div style="font-weight: 900; opacity:0.85;">${a.direction === 'n2f' ? 'nombre → fórmula' : 'fórmula → nombre'}</div>
         </div>
-      </div>
-    );
+        <div style="margin-top: 6px; font-weight: 1000; font-size: 16px;">${salt.displayFormula}</div>
+        <div style="margin-top: 4px; opacity:0.9; font-weight: 800;">${salt.names.ox}</div>
+      `;
+      list.appendChild(item);
+    });
+
+    const endList = $('#endList');
+    endList.innerHTML = '';
+    endList.appendChild(list);
+
+    showScreen('end');
   }
 
-  return null;
-}
+  // =========================================
+  // EVENTOS
+  // =========================================
+  $('#btnStart').addEventListener('click', () => {
+    const name = String($('#studentName').value || '').trim();
+    if(!name){
+      $('#startMsg').textContent = 'Escribe tu nombre para empezar.';
+      $('#studentName').focus();
+      return;
+    }
+    $('#startMsg').textContent = '';
+
+    resetState();
+    state.name = name;
+
+    const n = Number($('#numQuestions').value || 10);
+    state.salts = generateSalts(n);
+
+    $('#scoreNow').textContent = '0';
+    $('#scorePreview').textContent = '0';
+    $('#playerName').textContent = state.name;
+
+    showScreen('quiz');
+    startTimer();
+    renderQuestion();
+  });
+
+  $('#btnHow').addEventListener('click', () => {
+    // Ejemplo fijo para mostrar
+    const example = { formula:"FeCl2", displayFormula: withSubscripts("FeCl2"), names:{ ox:"cloruro de hierro (II)", prefixes:"dicloruro de hierro", charge:"cloruro de hierro(2+)" } };
+    $('#startMsg').textContent = `Ejemplo: ${example.names.ox} ⇄ ${example.formula} (también: ${example.names.prefixes} / ${example.names.charge})`;
+  });
+
+  $('#btnRestart').addEventListener('click', () => {
+    const keepName = state.name || String($('#studentName').value||'').trim();
+    resetState();
+    $('#studentName').value = keepName;
+    showScreen('start');
+  });
+
+  $('#btnSwap').addEventListener('click', () => {
+    const newDir = (state.direction === 'n2f') ? 'f2n' : 'n2f';
+    setDirection(newDir);
+    $('#answerInput').focus();
+  });
+
+  $('#btnSkip').addEventListener('click', () => {
+    const salt = state.salts[state.idx];
+    state.answered.push({ salt, ok:false, direction: state.direction, skipped:true });
+    state.idx++;
+    if(state.idx >= state.salts.length){
+      endGame();
+    } else {
+      renderQuestion();
+    }
+  });
+
+  $('#btnCheck').addEventListener('click', () => {
+    const salt = state.salts[state.idx];
+    const user = $('#answerInput').value;
+
+    let ok = false;
+    if(state.direction === 'n2f'){
+      ok = checkFormulaAnswer(user, salt);
+    } else {
+      ok = checkNameAnswer(user, salt);
+    }
+
+    if(ok){
+      state.score += 1;
+      $('#scoreNow').textContent = String(state.score);
+      $('#scorePreview').textContent = String(state.score);
+    }
+
+    showFeedback(ok, salt);
+    state.answered.push({ salt, ok, direction: state.direction });
+
+    $('#btnCheck').style.display = 'none';
+    $('#btnNext').style.display = '';
+  });
+
+  $('#btnNext').addEventListener('click', () => {
+    state.idx++;
+    if(state.idx >= state.salts.length){
+      endGame();
+    } else {
+      renderQuestion();
+    }
+  });
+
+  $('#btnPlayAgain').addEventListener('click', () => {
+    const keepName = state.name;
+    resetState();
+    state.name = keepName;
+    const n = Number($('#numQuestions').value || 10);
+    state.salts = generateSalts(n);
+    $('#playerName').textContent = keepName;
+    $('#scoreNow').textContent = '0';
+    $('#scorePreview').textContent = '0';
+    showScreen('quiz');
+    startTimer();
+    renderQuestion();
+  });
+
+  $('#btnBackHome').addEventListener('click', () => {
+    const keepName = state.name;
+    resetState();
+    $('#studentName').value = keepName;
+    showScreen('start');
+  });
+
+  // Enter = comprobar / siguiente
+  document.addEventListener('keydown', (e) => {
+    const onQuiz = $('#screenQuiz').style.display !== 'none';
+    if(!onQuiz) return;
+    if(e.key === 'Enter'){
+      const checkVisible = $('#btnCheck').style.display !== 'none';
+      if(checkVisible) $('#btnCheck').click();
+      else $('#btnNext').click();
+    }
+  });
+
+  // Inicio
+  resetState();
+  showScreen('start');
+})();
+</script>
+
